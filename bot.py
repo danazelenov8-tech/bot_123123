@@ -81,20 +81,8 @@ DB_PATH = '/data/nail_studio.db' if os.path.exists('/data') else 'nail_studio.db
 conn = sqlite3.connect(DB_PATH, check_same_thread=False)
 cursor = conn.cursor()
 
-# Удаляем старые таблицы если они есть (чтобы создать заново с правильной структурой)
-cursor.execute("DROP TABLE IF EXISTS schedule")
-cursor.execute("DROP TABLE IF EXISTS exceptions")
-cursor.execute("DROP TABLE IF EXISTS master_photos")
-cursor.execute("DROP TABLE IF EXISTS master_services")
-cursor.execute("DROP TABLE IF EXISTS appointments")
-cursor.execute("DROP TABLE IF EXISTS masters")
-cursor.execute("DROP TABLE IF EXISTS clients")
-cursor.execute("DROP TABLE IF EXISTS services")
-cursor.execute("DROP TABLE IF EXISTS org_settings")
-conn.commit()
-
-# Создание таблиц заново с правильной структурой
-cursor.execute('''CREATE TABLE masters (
+# Создание таблиц
+cursor.execute('''CREATE TABLE IF NOT EXISTS masters (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
     phone TEXT,
@@ -102,7 +90,7 @@ cursor.execute('''CREATE TABLE masters (
     photo_id TEXT,
     is_active INTEGER DEFAULT 1)''')
 
-cursor.execute('''CREATE TABLE master_photos (
+cursor.execute('''CREATE TABLE IF NOT EXISTS master_photos (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     master_id INTEGER,
     photo_id TEXT,
@@ -110,28 +98,30 @@ cursor.execute('''CREATE TABLE master_photos (
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (master_id) REFERENCES masters (id))''')
 
-cursor.execute('''CREATE TABLE services (
+cursor.execute('''CREATE TABLE IF NOT EXISTS services (
     id INTEGER PRIMARY KEY AUTOINCREMENT, 
     name TEXT, 
     price INTEGER, 
     duration INTEGER)''')
 
-cursor.execute('''CREATE TABLE master_services (
+cursor.execute('''CREATE TABLE IF NOT EXISTS master_services (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     master_id INTEGER,
     service_id INTEGER,
     FOREIGN KEY (master_id) REFERENCES masters (id),
     FOREIGN KEY (service_id) REFERENCES services (id))''')
 
-cursor.execute('''CREATE TABLE clients (
+cursor.execute('''CREATE TABLE IF NOT EXISTS clients (
     id INTEGER PRIMARY KEY AUTOINCREMENT, 
     tg_id INTEGER UNIQUE, 
     name TEXT, 
     phone TEXT,
     visits INTEGER DEFAULT 0, 
-    spent INTEGER DEFAULT 0)''')
+    spent INTEGER DEFAULT 0,
+    bonus_points INTEGER DEFAULT 0,
+    discount INTEGER DEFAULT 0)''')
 
-cursor.execute('''CREATE TABLE appointments (
+cursor.execute('''CREATE TABLE IF NOT EXISTS appointments (
     id INTEGER PRIMARY KEY AUTOINCREMENT, 
     client_id INTEGER, 
     master_id INTEGER,
@@ -147,7 +137,7 @@ cursor.execute('''CREATE TABLE appointments (
     FOREIGN KEY (master_id) REFERENCES masters (id),
     FOREIGN KEY (service_id) REFERENCES services (id))''')
 
-cursor.execute('''CREATE TABLE schedule (
+cursor.execute('''CREATE TABLE IF NOT EXISTS schedule (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     master_id INTEGER,
     day INTEGER, 
@@ -156,7 +146,7 @@ cursor.execute('''CREATE TABLE schedule (
     is_working INTEGER DEFAULT 1,
     FOREIGN KEY (master_id) REFERENCES masters (id))''')
 
-cursor.execute('''CREATE TABLE exceptions (
+cursor.execute('''CREATE TABLE IF NOT EXISTS exceptions (
     id INTEGER PRIMARY KEY AUTOINCREMENT, 
     master_id INTEGER,
     date_from TEXT, 
@@ -164,8 +154,18 @@ cursor.execute('''CREATE TABLE exceptions (
     reason TEXT,
     FOREIGN KEY (master_id) REFERENCES masters (id))''')
 
-# Таблица для настроек организации
-cursor.execute('''CREATE TABLE org_settings (
+cursor.execute('''CREATE TABLE IF NOT EXISTS reviews (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    client_id INTEGER,
+    master_id INTEGER,
+    appointment_id INTEGER,
+    rating INTEGER,
+    comment TEXT,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (client_id) REFERENCES clients (id),
+    FOREIGN KEY (master_id) REFERENCES masters (id))''')
+
+cursor.execute('''CREATE TABLE IF NOT EXISTS org_settings (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     param_name TEXT UNIQUE,
     param_value TEXT)''')
@@ -185,40 +185,50 @@ for param, value in default_settings:
 conn.commit()
 
 # Добавляем услуги
-services = [
-    ("Маникюр + покрытие", 1500, 60),
-    ("Наращивание", 2500, 120),
-    ("Дизайн", 500, 30),
-    ("Снятие покрытия", 300, 20)
-]
-cursor.executemany("INSERT INTO services (name, price, duration) VALUES (?, ?, ?)", services)
-conn.commit()
+if cursor.execute("SELECT COUNT(*) FROM services").fetchone()[0] == 0:
+    services = [
+        ("Маникюр + покрытие", 1500, 60),
+        ("Наращивание", 2500, 120),
+        ("Дизайн", 500, 30),
+        ("Снятие покрытия", 300, 20),
+        ("Педикюр", 2000, 90),
+        ("SPA-уход", 1800, 80)
+    ]
+    cursor.executemany("INSERT INTO services (name, price, duration) VALUES (?, ?, ?)", services)
+    conn.commit()
 
 # Добавляем тестового мастера
-cursor.execute("INSERT INTO masters (name, phone, specialization) VALUES (?, ?, ?)",
-              ("Анна", "+7 (999) 123-45-67", "Мастер маникюра и педикюра"))
-master_id = cursor.lastrowid
+if cursor.execute("SELECT COUNT(*) FROM masters").fetchone()[0] == 0:
+    masters = [
+        ("Анна", "+7 (999) 123-45-67", "Мастер маникюра и педикюра"),
+        ("Елена", "+7 (999) 765-43-21", "Специалист по дизайну"),
+        ("Дарья", "+7 (999) 555-55-55", "Мастер педикюра")
+    ]
+    
+    for master in masters:
+        cursor.execute("INSERT INTO masters (name, phone, specialization) VALUES (?, ?, ?)", master)
+        master_id = cursor.lastrowid
+        
+        # Добавляем расписание для мастера
+        for day in range(7):
+            if day < 5:
+                cursor.execute("INSERT INTO schedule (master_id, day, start_time, end_time, is_working) VALUES (?, ?, '10:00', '20:00', 1)",
+                              (master_id, day))
+            elif day == 5:
+                cursor.execute("INSERT INTO schedule (master_id, day, start_time, end_time, is_working) VALUES (?, ?, '10:00', '18:00', 1)",
+                              (master_id, day))
+            else:
+                cursor.execute("INSERT INTO schedule (master_id, day, start_time, end_time, is_working) VALUES (?, ?, '00:00', '00:00', 0)",
+                              (master_id, day))
+        
+        # Добавляем все услуги мастеру
+        for service in cursor.execute("SELECT id FROM services").fetchall():
+            cursor.execute("INSERT INTO master_services (master_id, service_id) VALUES (?, ?)",
+                          (master_id, service[0]))
+    
+    conn.commit()
 
-# Добавляем расписание для мастера
-for day in range(7):
-    if day < 5:
-        cursor.execute("INSERT INTO schedule (master_id, day, start_time, end_time, is_working) VALUES (?, ?, '10:00', '20:00', 1)",
-                      (master_id, day))
-    elif day == 5:
-        cursor.execute("INSERT INTO schedule (master_id, day, start_time, end_time, is_working) VALUES (?, ?, '10:00', '18:00', 1)",
-                      (master_id, day))
-    else:
-        cursor.execute("INSERT INTO schedule (master_id, day, start_time, end_time, is_working) VALUES (?, ?, '00:00', '00:00', 0)",
-                      (master_id, day))
-
-# Добавляем все услуги мастеру
-for service in cursor.execute("SELECT id FROM services").fetchall():
-    cursor.execute("INSERT INTO master_services (master_id, service_id) VALUES (?, ?)",
-                  (master_id, service[0]))
-
-conn.commit()
-
-print("✅ База данных с мастерами создана заново")
+print("✅ База данных с мастерами готова")
 
 # ========== ФУНКЦИИ ==========
 
@@ -310,6 +320,21 @@ def get_dates_keyboard(master_id):
         kb.inline_keyboard.append(row)
     return kb
 
+def get_master_photos_keyboard(master_id):
+    """Клавиатура с фото работ мастера"""
+    kb = InlineKeyboardMarkup(inline_keyboard=[])
+    photos = cursor.execute("SELECT id, photo_id, description FROM master_photos WHERE master_id = ? ORDER BY created_at DESC LIMIT 5", 
+                           (master_id,)).fetchall()
+    
+    for p in photos:
+        text = f"📸 {p[2][:20]}..." if p[2] else "📸 Фото работы"
+        kb.inline_keyboard.append([InlineKeyboardButton(text=text, callback_data=f"photo_{p[0]}")])
+    
+    if photos:
+        kb.inline_keyboard.append([InlineKeyboardButton(text="📅 Записаться к этому мастеру", 
+                                                       callback_data=f"book_{master_id}")])
+    return kb
+
 def update_schedule(master_id, day, start, end, working):
     cursor.execute("UPDATE schedule SET start_time = ?, end_time = ?, is_working = ? WHERE master_id = ? AND day = ?",
                   (start, end, working, master_id, day))
@@ -321,13 +346,25 @@ def add_exception(master_id, from_date, to_date, reason):
     conn.commit()
 
 def get_client_bonuses(tg_id):
-    client = cursor.execute("SELECT id, visits, spent FROM clients WHERE tg_id = ?", (tg_id,)).fetchone()
+    """Получить бонусы клиента"""
+    client = cursor.execute("SELECT id, visits, spent, bonus_points, discount FROM clients WHERE tg_id = ?", (tg_id,)).fetchone()
     if client:
-        return client[1], client[2]
-    return 0, 0
+        return client[1], client[2], client[3], client[4]
+    return 0, 0, 0, 0
 
 def update_client_stats(client_id, spent_amount):
-    cursor.execute("UPDATE clients SET visits = visits + 1, spent = spent + ? WHERE id = ?", (spent_amount, client_id))
+    """Обновить статистику клиента с бонусами"""
+    # Начисляем бонусы (5% от суммы)
+    bonus = int(spent_amount * 0.05)
+    cursor.execute("UPDATE clients SET visits = visits + 1, spent = spent + ?, bonus_points = bonus_points + ? WHERE id = ?",
+                  (spent_amount, bonus, client_id))
+    
+    # Каждые 10 посещений - скидка 5%
+    visits = cursor.execute("SELECT visits FROM clients WHERE id = ?", (client_id,)).fetchone()[0]
+    if visits % 10 == 0:
+        discount = min(20, (visits // 10) * 5)
+        cursor.execute("UPDATE clients SET discount = ? WHERE id = ?", (discount, client_id))
+    
     conn.commit()
 
 def get_org_setting(param_name, default=""):
@@ -407,9 +444,10 @@ async def reminder_check():
 
 def main_keyboard():
     kb = ReplyKeyboardMarkup(keyboard=[
-        [KeyboardButton(text="📅 Записаться"), KeyboardButton(text="💰 Цены")],
-        [KeyboardButton(text="👩‍🎨 Наши мастера"), KeyboardButton(text="📍 Контакты")],
-        [KeyboardButton(text="📋 Мои записи"), KeyboardButton(text="🎁 Мои бонусы")]
+        [KeyboardButton(text="📅 Записаться"), KeyboardButton(text="💰 Услуги")],
+        [KeyboardButton(text="👩‍🎨 Мастера"), KeyboardButton(text="📍 Контакты")],
+        [KeyboardButton(text="📋 Мои записи"), KeyboardButton(text="🎁 Мои бонусы")],
+        [KeyboardButton(text="⭐ Оставить отзыв")]
     ], resize_keyboard=True)
     return kb
 
@@ -422,7 +460,8 @@ def admin_keyboard():
         [InlineKeyboardButton(text="📋 Расписание мастеров", callback_data="adm_schedule"),
          InlineKeyboardButton(text="🚫 Отпуск", callback_data="adm_vacation")],
         [InlineKeyboardButton(text="💅 Управление услугами", callback_data="adm_services"),
-         InlineKeyboardButton(text="🏢 Настройки организации", callback_data="adm_org_settings")]
+         InlineKeyboardButton(text="🏢 Настройки организации", callback_data="adm_org_settings")],
+        [InlineKeyboardButton(text="📊 Отчеты", callback_data="adm_reports")]
     ])
     return kb
 
@@ -447,6 +486,14 @@ def days_keyboard(master_id):
     kb.inline_keyboard.append([InlineKeyboardButton(text="🔙 Назад", callback_data="adm_back")])
     return kb
 
+def rating_keyboard():
+    kb = InlineKeyboardMarkup(inline_keyboard=[[]])
+    row = []
+    for i in range(1, 6):
+        row.append(InlineKeyboardButton(text=f"{i}⭐", callback_data=f"rate_{i}"))
+    kb.inline_keyboard.append(row)
+    return kb
+
 # ========== ОБРАБОТЧИКИ ==========
 
 @dp.message(Command("start"))
@@ -458,24 +505,25 @@ async def cmd_start(message: types.Message):
     org_name = get_org_setting("org_name")
     
     await message.answer(
-        f"👋 Добро пожаловать в **{org_name}**!\n\n"
-        f"✨ **Наши возможности:**\n"
+        f"👋 Добро пожаловать в {org_name}!\n\n"
+        f"✨ Наши возможности:\n"
         f"• Запись к любому мастеру\n"
-        f"• Портфолио работ\n"
+        f"• Просмотр портфолио работ\n"
         f"• Напоминания о записи\n"
-        f"• Бонусная программа\n\n"
-        f"Выберите действие в меню 👇",
+        f"• Бонусная программа\n"
+        f"• Отзывы о мастерах\n\n"
+        f"Выберите действие в меню:",
         reply_markup=main_keyboard()
     )
 
-@dp.message(F.text == "💰 Цены")
-async def cmd_prices(message: types.Message):
-    text = "💅 **Наши услуги:**\n\n"
+@dp.message(F.text == "💰 Услуги")
+async def cmd_services(message: types.Message):
+    text = "💅 Наши услуги:\n\n"
     for s in cursor.execute("SELECT name, price, duration FROM services").fetchall():
         text += f"• {s[0]}: {s[1]}₽ ({s[2]} мин)\n"
     await message.answer(text)
 
-@dp.message(F.text == "👩‍🎨 Наши мастера")
+@dp.message(F.text == "👩‍🎨 Мастера")
 async def cmd_masters(message: types.Message):
     masters = cursor.execute("SELECT id, name, specialization FROM masters WHERE is_active = 1").fetchall()
     
@@ -483,16 +531,21 @@ async def cmd_masters(message: types.Message):
         await message.answer("Пока нет зарегистрированных мастеров")
         return
     
-    text = "👩‍🎨 **Наши мастера:**\n\n"
+    text = "👩‍🎨 Наши мастера:\n\n"
     for m in masters:
         text += f"• {m[1]}\n"
         if m[2]:
             text += f"  {m[2]}\n"
         
-        # Считаем количество фото
+        # Считаем количество фото и отзывов
         photos_count = cursor.execute("SELECT COUNT(*) FROM master_photos WHERE master_id = ?", (m[0],)).fetchone()[0]
+        reviews_count = cursor.execute("SELECT COUNT(*) FROM reviews WHERE master_id = ?", (m[0],)).fetchone()[0]
+        avg_rating = cursor.execute("SELECT AVG(rating) FROM reviews WHERE master_id = ?", (m[0],)).fetchone()[0]
+        
         if photos_count > 0:
             text += f"  📸 {photos_count} работ\n"
+        if reviews_count > 0:
+            text += f"  ⭐ {avg_rating:.1f} ({reviews_count} отзывов)\n"
         text += "\n"
     
     await message.answer(text, reply_markup=get_masters_keyboard())
@@ -503,11 +556,17 @@ async def show_master(callback: types.CallbackQuery):
     
     master = cursor.execute("SELECT name, phone, specialization FROM masters WHERE id = ?", (master_id,)).fetchone()
     
-    text = f"👩‍🎨 **{master[0]}**\n\n"
+    # Получаем рейтинг
+    avg_rating = cursor.execute("SELECT AVG(rating) FROM reviews WHERE master_id = ?", (master_id,)).fetchone()[0]
+    reviews_count = cursor.execute("SELECT COUNT(*) FROM reviews WHERE master_id = ?", (master_id,)).fetchone()[0]
+    
+    text = f"👩‍🎨 {master[0]}\n\n"
     if master[2]:
         text += f"💬 {master[2]}\n"
     if master[1]:
-        text += f"📞 {master[1]}\n\n"
+        text += f"📞 {master[1]}\n"
+    if avg_rating:
+        text += f"⭐ Рейтинг: {avg_rating:.1f} ({reviews_count} отзывов)\n\n"
     
     # Показываем фото работ
     photos = cursor.execute("SELECT id, photo_id, description FROM master_photos WHERE master_id = ? ORDER BY created_at DESC LIMIT 3", 
@@ -515,11 +574,10 @@ async def show_master(callback: types.CallbackQuery):
     
     # Кнопки
     kb = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="📅 Записаться к этому мастеру", callback_data=f"book_{master_id}")]
+        [InlineKeyboardButton(text="📅 Записаться", callback_data=f"book_{master_id}")],
+        [InlineKeyboardButton(text="📸 Все фото работ", callback_data=f"photos_{master_id}")],
+        [InlineKeyboardButton(text="⭐ Отзывы", callback_data=f"reviews_{master_id}")]
     ])
-    
-    if photos:
-        kb.inline_keyboard.append([InlineKeyboardButton(text="📸 Все фото работ", callback_data=f"photos_{master_id}")])
     
     await callback.message.answer(text, reply_markup=kb)
     
@@ -548,19 +606,46 @@ async def show_all_photos(callback: types.CallbackQuery):
         await callback.answer()
         return
     
-    await callback.message.answer(f"📸 **Всего работ:** {len(photos)}")
+    await callback.message.answer(f"📸 Всего работ: {len(photos)}")
     
-    for p in photos[:10]:  # Показываем последние 10
+    for p in photos[:10]:
         try:
             await bot.send_photo(
                 chat_id=callback.message.chat.id,
                 photo=p[0],
                 caption=p[1] if p[1] else "Работа мастера"
             )
-            await asyncio.sleep(0.5)  # Небольшая задержка
+            await asyncio.sleep(0.5)
         except:
             pass
     
+    await callback.answer()
+
+@dp.callback_query(lambda c: c.data.startswith('reviews_'))
+async def show_reviews(callback: types.CallbackQuery):
+    master_id = int(callback.data.split('_')[1])
+    
+    reviews = cursor.execute('''
+        SELECT r.rating, r.comment, c.name, r.created_at
+        FROM reviews r
+        JOIN clients c ON r.client_id = c.id
+        WHERE r.master_id = ?
+        ORDER BY r.created_at DESC
+        LIMIT 10
+    ''', (master_id,)).fetchall()
+    
+    if not reviews:
+        await callback.message.answer("У этого мастера пока нет отзывов")
+        await callback.answer()
+        return
+    
+    text = f"⭐ Отзывы о мастере:\n\n"
+    for r in reviews:
+        text += f"{'⭐' * r[0]}\n"
+        text += f"💬 {r[1]}\n"
+        text += f"👤 {r[2]} - {r[3][:10]}\n\n"
+    
+    await callback.message.answer(text)
     await callback.answer()
 
 @dp.message(F.text == "📍 Контакты")
@@ -572,11 +657,11 @@ async def cmd_contacts(message: types.Message):
     org_description = get_org_setting("org_description")
     
     await message.answer(
-        f"🏢 **{org_name}**\n\n"
-        f"📍 **Адрес:** {org_address}\n"
-        f"📞 **Телефон:** {org_phone}\n"
-        f"⏰ **Режим работы:** {org_work_hours}\n\n"
-        f"📝 **О нас:** {org_description}"
+        f"🏢 {org_name}\n\n"
+        f"📍 Адрес: {org_address}\n"
+        f"📞 Телефон: {org_phone}\n"
+        f"⏰ Режим работы: {org_work_hours}\n\n"
+        f"📝 О нас: {org_description}"
     )
 
 @dp.message(F.text == "📋 Мои записи")
@@ -595,28 +680,104 @@ async def cmd_my_apps(message: types.Message):
         await message.answer("У вас нет активных записей")
         return
     
+    text = "📋 Ваши записи:\n\n"
+    for a in apps:
+        text += f"📅 {a[0]} в {a[1]}\n"
+        text += f"👩‍🎨 Мастер: {a[2]}\n"
+        text += f"💅 {a[3]} - {a[4]}₽\n\n"
+    
     kb = InlineKeyboardMarkup(inline_keyboard=[])
     for a in apps:
         kb.inline_keyboard.append([InlineKeyboardButton(
-            text=f"{a[0]} {a[1]} - {a[2]} ({a[3]})",
+            text=f"❌ Отменить запись на {a[0]} {a[1]}",
             callback_data=f"app_{a[5]}"
         )])
     
-    await message.answer("📋 **Ваши записи:**", reply_markup=kb)
+    await message.answer(text, reply_markup=kb)
 
 @dp.message(F.text == "🎁 Мои бонусы")
 async def cmd_bonuses(message: types.Message):
-    visits, spent = get_client_bonuses(message.from_user.id)
+    visits, spent, bonus, discount = get_client_bonuses(message.from_user.id)
     next_discount = 10 - (visits % 10)
     
     text = (
-        "🎁 **БОНУСНАЯ ПРОГРАММА**\n\n"
-        f"✅ **Посещений:** {visits}\n"
-        f"💰 **Потрачено:** {spent}₽\n"
-        f"💎 **Скидка:** {(visits // 10) * 5}%\n"
-        f"🔜 **До следующей скидки:** {next_discount} посещений"
+        f"🎁 Ваши бонусы:\n\n"
+        f"✅ Посещений: {visits}\n"
+        f"💰 Потрачено: {spent}₽\n"
+        f"💎 Бонусных баллов: {bonus}\n"
+        f"🏷 Текущая скидка: {discount}%\n"
+        f"🔜 До следующей скидки: {next_discount} посещений"
     )
     await message.answer(text)
+
+@dp.message(F.text == "⭐ Оставить отзыв")
+async def cmd_review_start(message: types.Message, state: FSMContext):
+    # Проверяем, есть ли завершенные записи
+    apps = cursor.execute('''
+        SELECT a.id, a.date, m.name, s.name
+        FROM appointments a
+        JOIN clients c ON a.client_id = c.id
+        JOIN masters m ON a.master_id = m.id
+        JOIN services s ON a.service_id = s.id
+        WHERE c.tg_id = ? AND a.status = 'completed'
+        ORDER BY a.date DESC
+        LIMIT 5
+    ''', (message.from_user.id,)).fetchall()
+    
+    if not apps:
+        await message.answer("У вас пока нет завершенных записей для отзыва")
+        return
+    
+    kb = InlineKeyboardMarkup(inline_keyboard=[])
+    for a in apps:
+        kb.inline_keyboard.append([InlineKeyboardButton(
+            text=f"{a[1]} - {a[2]} ({a[3]})",
+            callback_data=f"review_{a[0]}"
+        )])
+    
+    await message.answer("Выберите запись для отзыва:", reply_markup=kb)
+
+@dp.callback_query(lambda c: c.data.startswith('review_'))
+async def process_review_app(callback: types.CallbackQuery, state: FSMContext):
+    app_id = int(callback.data.split('_')[1])
+    await state.update_data(review_app_id=app_id)
+    
+    await callback.message.edit_text("Оцените мастера от 1 до 5:", reply_markup=rating_keyboard())
+    await callback.answer()
+
+@dp.callback_query(lambda c: c.data.startswith('rate_'))
+async def process_review_rating(callback: types.CallbackQuery, state: FSMContext):
+    rating = int(callback.data.split('_')[1])
+    await state.update_data(review_rating=rating)
+    
+    await callback.message.edit_text("Напишите ваш отзыв:")
+    await callback.answer()
+
+@dp.message()
+async def process_review_text(message: types.Message, state: FSMContext):
+    data = await state.get_data()
+    if 'review_app_id' not in data:
+        return
+    
+    app_info = cursor.execute('''
+        SELECT a.client_id, a.master_id, a.id
+        FROM appointments a
+        WHERE a.id = ?
+    ''', (data['review_app_id'],)).fetchone()
+    
+    if not app_info:
+        await message.answer("Ошибка: запись не найдена")
+        await state.clear()
+        return
+    
+    cursor.execute('''
+        INSERT INTO reviews (client_id, master_id, appointment_id, rating, comment)
+        VALUES (?, ?, ?, ?, ?)
+    ''', (app_info[0], app_info[1], app_info[2], data['review_rating'], message.text))
+    conn.commit()
+    
+    await message.answer("✅ Спасибо за ваш отзыв!")
+    await state.clear()
 
 @dp.message(F.text == "📅 Записаться")
 async def cmd_book_start(message: types.Message, state: FSMContext):
@@ -634,7 +795,6 @@ async def cmd_book_start(message: types.Message, state: FSMContext):
 
 @dp.callback_query(lambda c: c.data.startswith('book_') or c.data.startswith('master_'), BookingStates.master)
 async def process_master_selection(callback: types.CallbackQuery, state: FSMContext):
-    # Извлекаем master_id из разных форматов callback_data
     if callback.data.startswith('book_'):
         master_id = int(callback.data.split('_')[1])
     else:
@@ -676,7 +836,6 @@ async def process_date(callback: types.CallbackQuery, state: FSMContext):
     master_id = int(parts[1])
     date = parts[2]
     
-    data = await state.get_data()
     slots = get_free_slots(date, master_id)
     
     if not slots:
@@ -705,9 +864,7 @@ async def process_date(callback: types.CallbackQuery, state: FSMContext):
 
 @dp.callback_query(lambda c: c.data.startswith('time_'), BookingStates.time)
 async def process_time(callback: types.CallbackQuery, state: FSMContext):
-    time = callback.data.split('_')[1]
-    await state.update_data(time=time)
-    
+    await state.update_data(time=callback.data.split('_')[1])
     await callback.message.edit_text("Введите ваше имя:")
     await state.set_state(BookingStates.name)
     await callback.answer()
@@ -723,48 +880,63 @@ async def process_phone(message: types.Message, state: FSMContext):
     await state.update_data(phone=message.text)
     data = await state.get_data()
     
-    await message.answer(
-        f"📝 **Проверьте данные:**\n\n"
-        f"**Мастер:** {data['master_name']}\n"
-        f"**Услуга:** {data['service_name']}\n"
-        f"**Дата:** {data['date']}\n"
-        f"**Время:** {data['time']}\n"
-        f"**Имя:** {data['name']}\n"
-        f"**Телефон:** {data['phone']}\n"
-        f"**Сумма:** {data['service_price']}₽\n\n"
-        f"✅ После подтверждения придёт напоминание",
-        reply_markup=confirm_keyboard()
+    # Проверяем бонусы клиента
+    _, _, bonus, discount = get_client_bonuses(message.from_user.id)
+    final_price = data['service_price'] * (100 - discount) // 100
+    
+    confirm_text = (
+        f"📝 Проверьте данные:\n\n"
+        f"👩‍🎨 Мастер: {data['master_name']}\n"
+        f"💅 Услуга: {data['service_name']}\n"
+        f"📅 Дата: {data['date']}\n"
+        f"⏰ Время: {data['time']}\n"
+        f"👤 Имя: {data['name']}\n"
+        f"📞 Телефон: {data['phone']}\n"
+        f"💰 Цена: {data['service_price']}₽\n"
+        f"🏷 Ваша скидка: {discount}%\n"
+        f"💵 Итого: {final_price}₽\n"
+        f"🎁 Бонусов начислится: {int(final_price * 0.05)}\n\n"
+        f"Всё верно?"
     )
+    
+    await message.answer(confirm_text, reply_markup=confirm_keyboard())
     await state.set_state(BookingStates.confirm)
 
 @dp.callback_query(lambda c: c.data == "conf_yes", BookingStates.confirm)
 async def process_confirm(callback: types.CallbackQuery, state: FSMContext):
     data = await state.get_data()
     
-    client = cursor.execute("SELECT id FROM clients WHERE tg_id = ?", (callback.from_user.id,)).fetchone()
+    # Получаем клиента
+    client = cursor.execute("SELECT id, discount FROM clients WHERE tg_id = ?", (callback.from_user.id,)).fetchone()
     
     if not client:
         cursor.execute("INSERT INTO clients (tg_id, name, phone) VALUES (?, ?, ?)",
                       (callback.from_user.id, data['name'], data['phone']))
         client_id = cursor.lastrowid
+        discount = 0
     else:
         client_id = client[0]
+        discount = client[1]
+    
+    # Рассчитываем финальную цену
+    final_price = data['service_price'] * (100 - discount) // 100
     
     cursor.execute('''
         INSERT INTO appointments (client_id, master_id, service_id, date, time, price)
         VALUES (?, ?, ?, ?, ?, ?)
-    ''', (client_id, data['master_id'], data['service_id'], data['date'], data['time'], data['service_price']))
+    ''', (client_id, data['master_id'], data['service_id'], data['date'], data['time'], final_price))
     conn.commit()
     
-    update_client_stats(client_id, data['service_price'])
+    update_client_stats(client_id, final_price)
     
     await callback.message.edit_text(
-        "✅ **ЗАПИСЬ ПОДТВЕРЖДЕНА!**\n\n"
-        f"👩‍🎨 **Мастер:** {data['master_name']}\n"
-        f"💅 **Услуга:** {data['service_name']}\n"
-        f"📍 **{data['date']}** в **{data['time']}**\n"
-        f"💵 **{data['service_price']}₽**\n\n"
-        "🔔 Напоминания придут за 24 и 2 часа до записи"
+        f"✅ Запись подтверждена!\n\n"
+        f"👩‍🎨 Мастер: {data['master_name']}\n"
+        f"💅 Услуга: {data['service_name']}\n"
+        f"📅 Дата: {data['date']} в {data['time']}\n"
+        f"💵 Сумма: {final_price}₽\n"
+        f"🎁 Начислено бонусов: {int(final_price * 0.05)}\n\n"
+        f"Напоминания придут за 24 и 2 часа до записи."
     )
     
     # Уведомление админам
@@ -772,12 +944,12 @@ async def process_confirm(callback: types.CallbackQuery, state: FSMContext):
         try:
             await bot.send_message(
                 admin_id,
-                f"🔔 **НОВАЯ ЗАПИСЬ!**\n\n"
-                f"**Клиент:** {data['name']}\n"
-                f"**Тел:** {data['phone']}\n"
-                f"**Мастер:** {data['master_name']}\n"
-                f"**Услуга:** {data['service_name']}\n"
-                f"**Дата:** {data['date']} {data['time']}"
+                f"🔔 Новая запись!\n\n"
+                f"Клиент: {data['name']}\n"
+                f"Тел: {data['phone']}\n"
+                f"Мастер: {data['master_name']}\n"
+                f"Услуга: {data['service_name']}\n"
+                f"Дата: {data['date']} {data['time']}"
             )
         except:
             pass
@@ -799,32 +971,37 @@ async def cmd_admin(message: types.Message):
         await message.answer("⛔ Доступ запрещен")
         return
     
-    await message.answer("🔧 **ПАНЕЛЬ АДМИНИСТРАТОРА**", reply_markup=admin_keyboard())
+    await message.answer("🔧 Панель администратора:", reply_markup=admin_keyboard())
 
 @dp.callback_query(lambda c: c.data == "adm_stats")
 async def admin_stats(callback: types.CallbackQuery):
     today = datetime.now().strftime("%d.%m.%Y")
     month_start = datetime.now().replace(day=1).strftime("%d.%m.%Y")
     
+    # Статистика за сегодня
     t_count = cursor.execute("SELECT COUNT(*) FROM appointments WHERE date = ? AND status = 'active'", (today,)).fetchone()[0]
     t_sum = cursor.execute("SELECT SUM(price) FROM appointments WHERE date = ? AND status = 'active'", (today,)).fetchone()[0] or 0
     
+    # Статистика за месяц
     m_count = cursor.execute("SELECT COUNT(*) FROM appointments WHERE date >= ? AND status = 'active'", (month_start,)).fetchone()[0]
     m_sum = cursor.execute("SELECT SUM(price) FROM appointments WHERE date >= ? AND status = 'active'", (month_start,)).fetchone()[0] or 0
     
+    # Общая статистика
     total_clients = cursor.execute("SELECT COUNT(*) FROM clients").fetchone()[0]
     total_masters = cursor.execute("SELECT COUNT(*) FROM masters").fetchone()[0]
+    total_apps = cursor.execute("SELECT COUNT(*) FROM appointments WHERE status = 'active'").fetchone()[0]
     
     text = (
-        "📊 **СТАТИСТИКА**\n\n"
-        f"📅 **Сегодня:**\n"
+        f"📊 Статистика:\n\n"
+        f"📅 Сегодня:\n"
         f"   Записей: {t_count}\n"
         f"   Выручка: {t_sum}₽\n\n"
-        f"📆 **За месяц:**\n"
+        f"📆 За месяц:\n"
         f"   Записей: {m_count}\n"
         f"   Выручка: {m_sum}₽\n\n"
-        f"👥 **Всего клиентов:** {total_clients}\n"
-        f"👩‍🎨 **Мастеров:** {total_masters}"
+        f"👥 Всего клиентов: {total_clients}\n"
+        f"👩‍🎨 Мастеров: {total_masters}\n"
+        f"📋 Активных записей: {total_apps}"
     )
     
     kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="🔙 Назад", callback_data="adm_back")]])
@@ -847,7 +1024,7 @@ async def admin_today(callback: types.CallbackQuery):
     if not apps:
         text = "На сегодня записей нет"
     else:
-        text = "📅 **ЗАПИСИ НА СЕГОДНЯ**\n\n"
+        text = "📅 Записи на сегодня:\n\n"
         for a in apps:
             text += f"⏰ {a[0]} - {a[1]}\n📞 {a[2]}\n💅 {a[3]}\n👩‍🎨 {a[4]}\n\n"
     
@@ -859,21 +1036,26 @@ async def admin_today(callback: types.CallbackQuery):
 async def admin_masters(callback: types.CallbackQuery):
     masters = cursor.execute('''
         SELECT id, name, phone, specialization, 
-               (SELECT COUNT(*) FROM master_photos WHERE master_id = masters.id) as photos_count
+               (SELECT COUNT(*) FROM master_photos WHERE master_id = masters.id) as photos_count,
+               (SELECT COUNT(*) FROM reviews WHERE master_id = masters.id) as reviews_count,
+               (SELECT AVG(rating) FROM reviews WHERE master_id = masters.id) as avg_rating
         FROM masters WHERE is_active = 1
     ''').fetchall()
     
     if not masters:
         text = "Нет зарегистрированных мастеров"
     else:
-        text = "👩‍🎨 **МАСТЕРА:**\n\n"
+        text = "👩‍🎨 Мастера:\n\n"
         for m in masters:
             text += f"• {m[1]}\n"
             if m[3]:
                 text += f"  💬 {m[3]}\n"
             if m[2]:
                 text += f"  📞 {m[2]}\n"
-            text += f"  📸 Фото работ: {m[4]}\n\n"
+            text += f"  📸 Фото: {m[4]}\n"
+            if m[5] > 0:
+                text += f"  ⭐ Рейтинг: {m[6]:.1f} ({m[5]} отзывов)\n"
+            text += "\n"
     
     kb = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="➕ Добавить мастера", callback_data="adm_add_master")],
@@ -894,7 +1076,7 @@ async def admin_add_master(callback: types.CallbackQuery, state: FSMContext):
 @dp.message(MasterStates.name)
 async def master_name(message: types.Message, state: FSMContext):
     await state.update_data(name=message.text)
-    await message.answer("Введите специализацию мастера (что делает):")
+    await message.answer("Введите специализацию мастера:")
     await state.set_state(MasterStates.phone)
 
 @dp.message(MasterStates.phone)
@@ -934,20 +1116,16 @@ async def master_phone(message: types.Message, state: FSMContext):
     
     conn.commit()
     
-    await message.answer(f"✅ Мастер {data['name']} успешно добавлен!")
-    await state.clear()
-    await message.answer("Что дальше?", reply_markup=admin_keyboard())
+    await message.answer(f"✅ Мастер {data['name']} успешно добавлен!\n\nТеперь можно добавлять фото работ, отправляйте фото.")
+    await state.update_data(master_id=master_id, adding_photos=True)
 
 @dp.message(F.photo)
 async def add_master_photo(message: types.Message, state: FSMContext):
-    # Проверяем, не в процессе ли добавления фото
-    current_state = await state.get_state()
-    if current_state != MasterStates.adding_photos.state:
+    data = await state.get_data()
+    if not data.get('adding_photos'):
         return
     
-    data = await state.get_data()
     master_id = data.get('master_id')
-    
     if not master_id:
         return
     
@@ -956,7 +1134,7 @@ async def add_master_photo(message: types.Message, state: FSMContext):
     cursor.execute('''
         INSERT INTO master_photos (master_id, photo_id, description)
         VALUES (?, ?, ?)
-    ''', (master_id, photo.file_id, message.caption if message.caption else None))
+    ''', (master_id, photo.file_id, message.caption if message.caption else "Работа мастера"))
     
     conn.commit()
     
@@ -965,7 +1143,7 @@ async def add_master_photo(message: types.Message, state: FSMContext):
 @dp.message(Command("done"))
 async def done_adding_photos(message: types.Message, state: FSMContext):
     await state.clear()
-    await message.answer("✅ Добавление фото завершено!", reply_markup=main_keyboard())
+    await message.answer("✅ Добавление завершено!", reply_markup=main_keyboard())
 
 @dp.callback_query(lambda c: c.data == "adm_schedule")
 async def admin_schedule(callback: types.CallbackQuery):
@@ -976,25 +1154,26 @@ async def admin_schedule(callback: types.CallbackQuery):
         kb.inline_keyboard.append([InlineKeyboardButton(text=m[1], callback_data=f"master_sched_{m[0]}")])
     kb.inline_keyboard.append([InlineKeyboardButton(text="🔙 Назад", callback_data="adm_back")])
     
-    await callback.message.edit_text("Выберите мастера для просмотра расписания:", reply_markup=kb)
+    await callback.message.edit_text("Выберите мастера:", reply_markup=kb)
     await callback.answer()
 
 @dp.callback_query(lambda c: c.data.startswith('master_sched_'))
 async def master_schedule(callback: types.CallbackQuery):
     master_id = int(callback.data.split('_')[2])
     
-    days = ["Понедельник", "Вторник", "Среда", "Четверг", "Пятница", "Суббота", "Воскресенье"]
+    days = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"]
+    days_full = ["Понедельник", "Вторник", "Среда", "Четверг", "Пятница", "Суббота", "Воскресенье"]
     sched = cursor.execute("SELECT day, start_time, end_time, is_working FROM schedule WHERE master_id = ? ORDER BY day", 
                           (master_id,)).fetchall()
     
     master = cursor.execute("SELECT name FROM masters WHERE id = ?", (master_id,)).fetchone()
     
-    text = f"👩‍🎨 **Расписание мастера {master[0]}**\n\n"
+    text = f"👩‍🎨 Расписание мастера {master[0]}:\n\n"
     for s in sched:
         if s[3]:
-            text += f"{days[s[0]]}: {s[1]} - {s[2]}\n"
+            text += f"{days_full[s[0]]}: {s[1]} - {s[2]}\n"
         else:
-            text += f"{days[s[0]]}: Выходной\n"
+            text += f"{days_full[s[0]]}: Выходной\n"
     
     kb = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="✏️ Редактировать", callback_data=f"edit_sched_{master_id}")],
@@ -1056,7 +1235,7 @@ async def save_schedule(message: types.Message, state: FSMContext):
                 update_schedule(master_id, day, start, end, 1)
                 await message.answer(f"✅ Установлено: {start} - {end}")
             else:
-                await message.answer("❌ Неверный формат")
+                await message.answer("❌ Неверный формат. Используйте ЧЧ:ММ-ЧЧ:ММ")
         except:
             await message.answer("❌ Ошибка формата")
     
@@ -1064,7 +1243,7 @@ async def save_schedule(message: types.Message, state: FSMContext):
     await message.answer("Что дальше?", reply_markup=admin_keyboard())
 
 @dp.callback_query(lambda c: c.data == "adm_vacation")
-async def admin_vacation(callback: types.CallbackQuery):
+async def admin_vacation(callback: types.CallbackQuery, state: FSMContext):
     masters = cursor.execute("SELECT id, name FROM masters WHERE is_active = 1").fetchall()
     
     kb = InlineKeyboardMarkup(inline_keyboard=[])
@@ -1104,8 +1283,8 @@ async def save_vacation(message: types.Message, state: FSMContext):
         
         master = cursor.execute("SELECT name FROM masters WHERE id = ?", (master_id,)).fetchone()
         await message.answer(f"✅ Отпуск для {master[0]} добавлен с {date_from} по {date_to}")
-    except:
-        await message.answer("❌ Ошибка формата")
+    except Exception as e:
+        await message.answer("❌ Ошибка формата. Используйте ДД.ММ.ГГГГ-ДД.ММ.ГГГГ")
     
     await state.clear()
     await message.answer("Что дальше?", reply_markup=admin_keyboard())
@@ -1116,13 +1295,13 @@ async def save_vacation(message: types.Message, state: FSMContext):
 async def admin_services(callback: types.CallbackQuery):
     services = cursor.execute("SELECT id, name, price, duration FROM services").fetchall()
     
-    text = "💅 **УПРАВЛЕНИЕ УСЛУГАМИ**\n\n"
+    text = "💅 Управление услугами:\n\n"
     for s in services:
         text += f"• {s[1]}: {s[2]}₽ ({s[3]} мин)\n"
     
     kb = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="➕ Добавить услугу", callback_data="adm_add_service")],
-        [InlineKeyboardButton(text="✏️ Редактировать услугу", callback_data="adm_edit_service")],
+        [InlineKeyboardButton(text="✏️ Редактировать", callback_data="adm_edit_service")],
         [InlineKeyboardButton(text="❌ Удалить услугу", callback_data="adm_delete_service")],
         [InlineKeyboardButton(text="🔙 Назад", callback_data="adm_back")]
     ])
@@ -1132,9 +1311,7 @@ async def admin_services(callback: types.CallbackQuery):
 
 @dp.callback_query(lambda c: c.data == "adm_add_service")
 async def add_service_start(callback: types.CallbackQuery, state: FSMContext):
-    await callback.message.edit_text(
-        "Введите название новой услуги:"
-    )
+    await callback.message.edit_text("Введите название новой услуги:")
     await state.set_state(ServiceStates.name)
     await callback.answer()
 
@@ -1149,11 +1326,10 @@ async def add_service_price(message: types.Message, state: FSMContext):
     try:
         price = int(message.text)
         await state.update_data(service_price=price)
-        await message.answer("Введите длительность услуги в минутах (только число):")
+        await message.answer("Введите длительность услуги в минутах:")
         await state.set_state(ServiceStates.duration)
     except:
-        await message.answer("❌ Ошибка! Введите число, например: 1500")
-        return
+        await message.answer("❌ Ошибка! Введите число")
 
 @dp.message(ServiceStates.duration)
 async def add_service_duration(message: types.Message, state: FSMContext):
@@ -1165,29 +1341,28 @@ async def add_service_duration(message: types.Message, state: FSMContext):
             INSERT INTO services (name, price, duration)
             VALUES (?, ?, ?)
         ''', (data['service_name'], data['service_price'], duration))
-        conn.commit()
+        
+        service_id = cursor.lastrowid
         
         # Добавляем услугу всем мастерам
         masters = cursor.execute("SELECT id FROM masters").fetchall()
-        service_id = cursor.lastrowid
         for master in masters:
             cursor.execute("INSERT INTO master_services (master_id, service_id) VALUES (?, ?)",
                           (master[0], service_id))
         conn.commit()
         
-        await message.answer(f"✅ Услуга '{data['service_name']}' успешно добавлена!")
+        await message.answer(f"✅ Услуга '{data['service_name']}' добавлена!")
         await state.clear()
         await message.answer("Что дальше?", reply_markup=admin_keyboard())
     except:
-        await message.answer("❌ Ошибка! Введите число, например: 60")
-        return
+        await message.answer("❌ Ошибка! Введите число")
 
 @dp.callback_query(lambda c: c.data == "adm_edit_service")
 async def edit_service_list(callback: types.CallbackQuery):
-    services = cursor.execute("SELECT id, name, price, duration FROM services").fetchall()
+    services = cursor.execute("SELECT id, name, price FROM services").fetchall()
     
     if not services:
-        await callback.message.edit_text("Нет доступных услуг для редактирования")
+        await callback.message.edit_text("Нет услуг для редактирования")
         await callback.answer()
         return
     
@@ -1199,7 +1374,7 @@ async def edit_service_list(callback: types.CallbackQuery):
         )])
     kb.inline_keyboard.append([InlineKeyboardButton(text="🔙 Назад", callback_data="adm_services")])
     
-    await callback.message.edit_text("Выберите услугу для редактирования:", reply_markup=kb)
+    await callback.message.edit_text("Выберите услугу:", reply_markup=kb)
     await callback.answer()
 
 @dp.callback_query(lambda c: c.data.startswith('edit_service_'))
@@ -1209,12 +1384,14 @@ async def edit_service_menu(callback: types.CallbackQuery, state: FSMContext):
     
     service = cursor.execute("SELECT name, price, duration FROM services WHERE id = ?", (service_id,)).fetchone()
     
-    text = f"✏️ **Редактирование услуги**\n\n"
-    text += f"Текущие данные:\n"
-    text += f"• Название: {service[0]}\n"
-    text += f"• Цена: {service[1]}₽\n"
-    text += f"• Длительность: {service[2]} мин\n\n"
-    text += "Что хотите изменить?"
+    text = (
+        f"✏️ Редактирование услуги:\n\n"
+        f"Текущие данные:\n"
+        f"• Название: {service[0]}\n"
+        f"• Цена: {service[1]}₽\n"
+        f"• Длительность: {service[2]} мин\n\n"
+        f"Что изменить?"
+    )
     
     kb = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="📝 Название", callback_data="edit_service_field_name")],
@@ -1233,9 +1410,9 @@ async def edit_service_field(callback: types.CallbackQuery, state: FSMContext):
     await state.update_data(edit_field=field)
     
     prompts = {
-        'name': "Введите новое название услуги:",
-        'price': "Введите новую цену (только число):",
-        'duration': "Введите новую длительность в минутах (только число):"
+        'name': "Введите новое название:",
+        'price': "Введите новую цену:",
+        'duration': "Введите новую длительность (мин):"
     }
     
     await callback.message.edit_text(prompts.get(field, "Введите новое значение:"))
@@ -1252,33 +1429,29 @@ async def edit_service_value(message: types.Message, state: FSMContext):
         if field == 'name':
             cursor.execute("UPDATE services SET name = ? WHERE id = ?", (message.text, service_id))
             conn.commit()
-            await message.answer(f"✅ Название услуги изменено на '{message.text}'")
-        
+            await message.answer(f"✅ Название изменено")
         elif field == 'price':
             price = int(message.text)
             cursor.execute("UPDATE services SET price = ? WHERE id = ?", (price, service_id))
             conn.commit()
-            await message.answer(f"✅ Цена услуги изменена на {price}₽")
-        
+            await message.answer(f"✅ Цена изменена")
         elif field == 'duration':
             duration = int(message.text)
             cursor.execute("UPDATE services SET duration = ? WHERE id = ?", (duration, service_id))
             conn.commit()
-            await message.answer(f"✅ Длительность услуги изменена на {duration} мин")
+            await message.answer(f"✅ Длительность изменена")
         
         await state.clear()
         await message.answer("Что дальше?", reply_markup=admin_keyboard())
-        
-    except Exception as e:
-        await message.answer(f"❌ Ошибка: {e}. Попробуйте снова.")
-        await state.clear()
+    except:
+        await message.answer("❌ Ошибка! Попробуйте снова")
 
 @dp.callback_query(lambda c: c.data == "adm_delete_service")
 async def delete_service_list(callback: types.CallbackQuery):
     services = cursor.execute("SELECT id, name, price FROM services").fetchall()
     
     if not services:
-        await callback.message.edit_text("Нет доступных услуг для удаления")
+        await callback.message.edit_text("Нет услуг для удаления")
         await callback.answer()
         return
     
@@ -1297,24 +1470,21 @@ async def delete_service_list(callback: types.CallbackQuery):
 async def delete_service_confirm(callback: types.CallbackQuery):
     service_id = int(callback.data.split('_')[2])
     
-    # Проверяем, есть ли записи с этой услугой
+    # Проверяем, есть ли записи
     appointments = cursor.execute("SELECT COUNT(*) FROM appointments WHERE service_id = ?", (service_id,)).fetchone()[0]
     
     if appointments > 0:
         await callback.message.edit_text(
-            f"❌ Нельзя удалить услугу, так как есть {appointments} записей с ней.\n"
-            f"Сначала отмените или завершите эти записи."
+            f"❌ Нельзя удалить услугу, есть {appointments} записей"
         )
         await callback.answer()
         return
     
-    # Удаляем связь с мастерами
     cursor.execute("DELETE FROM master_services WHERE service_id = ?", (service_id,))
-    # Удаляем услугу
     cursor.execute("DELETE FROM services WHERE id = ?", (service_id,))
     conn.commit()
     
-    await callback.message.edit_text("✅ Услуга успешно удалена!")
+    await callback.message.edit_text("✅ Услуга удалена")
     await callback.answer()
 
 # ========== НАСТРОЙКИ ОРГАНИЗАЦИИ ==========
@@ -1328,13 +1498,13 @@ async def org_settings_menu(callback: types.CallbackQuery):
     org_description = get_org_setting("org_description")
     
     text = (
-        f"🏢 **НАСТРОЙКИ ОРГАНИЗАЦИИ**\n\n"
-        f"📌 **Название:** {org_name}\n"
-        f"📍 **Адрес:** {org_address}\n"
-        f"📞 **Телефон:** {org_phone}\n"
-        f"⏰ **Режим работы:** {org_work_hours}\n"
-        f"📝 **Описание:** {org_description}\n\n"
-        f"Выберите, что хотите изменить:"
+        f"🏢 Настройки организации:\n\n"
+        f"📌 Название: {org_name}\n"
+        f"📍 Адрес: {org_address}\n"
+        f"📞 Телефон: {org_phone}\n"
+        f"⏰ Режим работы: {org_work_hours}\n"
+        f"📝 Описание: {org_description}\n\n"
+        f"Что изменить?"
     )
     
     kb = InlineKeyboardMarkup(inline_keyboard=[
@@ -1352,33 +1522,23 @@ async def org_settings_menu(callback: types.CallbackQuery):
 @dp.callback_query(lambda c: c.data.startswith('org_edit_'))
 async def org_edit_start(callback: types.CallbackQuery, state: FSMContext):
     param = callback.data.replace('org_edit_', '')
+    await state.update_data(edit_param=param)
     
     param_names = {
-        'name': 'название организации',
+        'name': 'название',
         'address': 'адрес',
         'phone': 'телефон',
         'hours': 'режим работы',
         'description': 'описание'
     }
     
-    param_values = {
-        'name': get_org_setting("org_name"),
-        'address': get_org_setting("org_address"),
-        'phone': get_org_setting("org_phone"),
-        'hours': get_org_setting("org_work_hours"),
-        'description': get_org_setting("org_description")
-    }
+    current_value = get_org_setting(f"org_{param}")
     
-    await state.update_data(edit_param=param)
-    
-    text = (
-        f"✏️ **Редактирование {param_names.get(param, 'параметра')}**\n\n"
-        f"Текущее значение:\n"
-        f"`{param_values.get(param, '')}`\n\n"
+    await callback.message.edit_text(
+        f"Редактирование {param_names.get(param, 'параметра')}:\n\n"
+        f"Текущее значение:\n{current_value}\n\n"
         f"Введите новое значение:"
     )
-    
-    await callback.message.edit_text(text)
     await OrgSettingsStates.edit_value.set()
     await callback.answer()
 
@@ -1387,7 +1547,7 @@ async def org_edit_value(message: types.Message, state: FSMContext):
     data = await state.get_data()
     param = data['edit_param']
     
-    param_db = {
+    param_map = {
         'name': 'org_name',
         'address': 'org_address',
         'phone': 'org_phone',
@@ -1395,25 +1555,60 @@ async def org_edit_value(message: types.Message, state: FSMContext):
         'description': 'org_description'
     }
     
-    param_names = {
-        'name': 'Название',
-        'address': 'Адрес',
-        'phone': 'Телефон',
-        'hours': 'Режим работы',
-        'description': 'Описание'
-    }
-    
-    db_param = param_db.get(param)
+    db_param = param_map.get(param)
     if db_param:
         update_org_setting(db_param, message.text)
-        await message.answer(f"✅ {param_names.get(param, 'Параметр')} успешно обновлено!")
+        await message.answer(f"✅ Обновлено!")
     
     await state.clear()
     await message.answer("Что дальше?", reply_markup=admin_keyboard())
 
+@dp.callback_query(lambda c: c.data == "adm_reports")
+async def admin_reports(callback: types.CallbackQuery):
+    month_start = datetime.now().replace(day=1).strftime("%d.%m.%Y")
+    
+    # Статистика по мастерам
+    masters_stats = cursor.execute('''
+        SELECT m.name, COUNT(a.id), SUM(a.price)
+        FROM appointments a
+        JOIN masters m ON a.master_id = m.id
+        WHERE a.date >= ? AND a.status = 'active'
+        GROUP BY m.id
+    ''', (month_start,)).fetchall()
+    
+    text = "📊 Отчет за текущий месяц:\n\n"
+    
+    if masters_stats:
+        for m in masters_stats:
+            text += f"👩‍🎨 {m[0]}:\n"
+            text += f"   Записей: {m[1]}\n"
+            text += f"   Выручка: {m[2] or 0}₽\n\n"
+    else:
+        text += "Нет данных за этот месяц\n\n"
+    
+    # Популярные услуги
+    popular = cursor.execute('''
+        SELECT s.name, COUNT(a.id)
+        FROM appointments a
+        JOIN services s ON a.service_id = s.id
+        WHERE a.date >= ? AND a.status = 'active'
+        GROUP BY s.id
+        ORDER BY COUNT(a.id) DESC
+        LIMIT 3
+    ''', (month_start,)).fetchall()
+    
+    if popular:
+        text += "🔥 Популярные услуги:\n"
+        for p in popular:
+            text += f"• {p[0]}: {p[1]} записей\n"
+    
+    kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="🔙 Назад", callback_data="adm_back")]])
+    await callback.message.edit_text(text, reply_markup=kb)
+    await callback.answer()
+
 @dp.callback_query(lambda c: c.data == "adm_back")
 async def admin_back(callback: types.CallbackQuery):
-    await callback.message.edit_text("🔧 **ПАНЕЛЬ АДМИНИСТРАТОРА**", reply_markup=admin_keyboard())
+    await callback.message.edit_text("🔧 Панель администратора:", reply_markup=admin_keyboard())
     await callback.answer()
 
 # ========== ОТМЕНА ЗАПИСИ ==========
@@ -1423,11 +1618,11 @@ async def cancel_app(callback: types.CallbackQuery):
     app_id = int(callback.data.split('_')[1])
     
     kb = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="✅ Подтвердить отмену", callback_data=f"del_{app_id}")],
-        [InlineKeyboardButton(text="🔙 Назад", callback_data="back_to_apps")]
+        [InlineKeyboardButton(text="✅ Да, отменить", callback_data=f"del_{app_id}")],
+        [InlineKeyboardButton(text="🔙 Нет, назад", callback_data="back_to_apps")]
     ])
     
-    await callback.message.edit_text("❓ Отменить запись?", reply_markup=kb)
+    await callback.message.edit_text("Отменить запись?", reply_markup=kb)
     await callback.answer()
 
 @dp.callback_query(lambda c: c.data.startswith('del_'))
@@ -1451,11 +1646,11 @@ async def confirm_cancel(callback: types.CallbackQuery):
         try:
             await bot.send_message(
                 admin_id,
-                f"❌ **ОТМЕНА ЗАПИСИ**\n\n"
-                f"**Клиент:** {app_info[0]}\n"
-                f"**Тел:** {app_info[1]}\n"
-                f"**Мастер:** {app_info[4]}\n"
-                f"**Дата:** {app_info[2]} {app_info[3]}"
+                f"❌ Отмена записи:\n\n"
+                f"Клиент: {app_info[0]}\n"
+                f"Тел: {app_info[1]}\n"
+                f"Мастер: {app_info[4]}\n"
+                f"Дата: {app_info[2]} {app_info[3]}"
             )
         except:
             pass
@@ -1474,19 +1669,28 @@ async def back_to_apps(callback: types.CallbackQuery):
         ORDER BY a.date
     ''', (callback.from_user.id,)).fetchall()
     
+    if not apps:
+        await callback.message.edit_text("У вас нет активных записей")
+        return
+    
+    text = "📋 Ваши записи:\n\n"
+    for a in apps:
+        text += f"📅 {a[0]} в {a[1]}\n👩‍🎨 {a[2]}\n💅 {a[3]} - {a[4]}₽\n\n"
+    
     kb = InlineKeyboardMarkup(inline_keyboard=[])
     for a in apps:
         kb.inline_keyboard.append([InlineKeyboardButton(
-            text=f"{a[0]} {a[1]} - {a[2]} ({a[3]})",
+            text=f"❌ Отменить {a[0]} {a[1]}",
             callback_data=f"app_{a[5]}"
         )])
     
-    await callback.message.edit_text("📋 **Ваши записи:**", reply_markup=kb)
+    await callback.message.edit_text(text, reply_markup=kb)
     await callback.answer()
 
-# Команда отмены
+# ========== КОМАНДА ОТМЕНЫ ==========
+
 @dp.message(Command("cancel"))
-async def cmd_cancel(message: types.Message, state: FSMContext):
+async def cancel_command(message: types.Message, state: FSMContext):
     await state.clear()
     await message.answer("Действие отменено", reply_markup=main_keyboard())
 
@@ -1501,7 +1705,11 @@ async def main():
     await dp.start_polling(bot)
 
 if __name__ == '__main__':
-    print("🚀 БОТ С ПОЛНЫМИ НАСТРОЙКАМИ ЗАПУСКАЕТСЯ...")
+    print("=" * 50)
+    print("🚀 БОТ ДЛЯ СТУДИИ МАНИКЮРА (ПОЛНАЯ ВЕРСИЯ)")
+    print("=" * 50)
     print(f"👑 Администраторы: {ADMINS}")
     print(f"📁 База данных: {DB_PATH}")
+    print(f"🤖 Версия: 3.0 (aiogram 3.x)")
+    print("=" * 50)
     asyncio.run(main())
